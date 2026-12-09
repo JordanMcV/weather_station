@@ -129,6 +129,11 @@ def partition_readings(batch: WeatherBatch, config: Config) -> Tuple[List, List[
 
 def create_app(config: Config) -> FastAPI:
     influx_client = InfluxDBClient(config)
+    # Last contact per station, held in memory for glance panels such as rackview.
+    # It empties when the API restarts, so the status route also reports when this
+    # process started: a caller can then tell "not heard from yet" from "silent".
+    started_at = datetime.now(timezone.utc)
+    station_status: dict = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -241,6 +246,11 @@ def create_app(config: Config) -> FastAPI:
 
             logger.info(f"Successfully ingested batch {batch.batch_id} with {len(accepted)} readings from {batch.station_id}")
 
+            entry = station_status.setdefault(batch.station_id, {})
+            entry["weather_received_at"] = datetime.now(timezone.utc).isoformat()
+            if accepted:
+                entry["weather"] = max(accepted, key=lambda r: r.timestamp).to_dict()
+
             return {
                 "status": "success",
                 "batch_id": batch.batch_id,
@@ -285,12 +295,13 @@ def create_app(config: Config) -> FastAPI:
                     )
                 success = await influx_client.write_health_batch(batch)
                 station_id = batch.station_id
-                count = len(batch.snapshots)
+                snapshots = batch.snapshots
             else:
                 health = SystemHealth.from_dict(health_data)
                 success = await influx_client.write_health(health)
                 station_id = health.station_id
-                count = 1
+                snapshots = [health]
+            count = len(snapshots)
 
             if not success:
                 raise HTTPException(
@@ -299,6 +310,10 @@ def create_app(config: Config) -> FastAPI:
                 )
 
             logger.debug(f"Successfully ingested {count} health snapshots from {station_id}")
+
+            entry = station_status.setdefault(station_id, {})
+            entry["health_received_at"] = datetime.now(timezone.utc).isoformat()
+            entry["health"] = max(snapshots, key=lambda h: h.timestamp).to_dict()
 
             return {
                 "status": "success",
@@ -332,6 +347,19 @@ def create_app(config: Config) -> FastAPI:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to list stations"
             )
+
+    @app.get("/api/v1/stations/status")
+    async def get_station_status():
+        """Last contact and newest values per station, from memory.
+
+        Reads nothing from InfluxDB, so a panel can tell a silent station apart
+        from a broken database.
+        """
+        return {
+            "started_at": started_at.isoformat(),
+            "now": datetime.now(timezone.utc).isoformat(),
+            "stations": station_status,
+        }
 
     @app.get("/api/v1/stats")
     async def get_stats():

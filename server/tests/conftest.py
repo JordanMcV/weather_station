@@ -28,6 +28,7 @@ def influx():
         client = factory.return_value
         client.write_batch = AsyncMock(return_value=True)
         client.write_health = AsyncMock(return_value=True)
+        client.write_health_batch = AsyncMock(return_value=True)
         client.test_connection = AsyncMock(return_value=True)
         client.get_stations = AsyncMock(return_value=["piw"])
         client.get_stats = AsyncMock(return_value={"weather_readings_24h": 1})
