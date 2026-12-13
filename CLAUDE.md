@@ -10,7 +10,11 @@ Dual Raspberry Pi weather station system with weatherhat sensor hardware, Influx
 ## Hardware Setup
 - **Collector**: a Raspberry Pi Zero with WeatherHAT hardware. The Pi Zero is a
   requirement, because the WeatherHAT is a Pi HAT read over I2C and SPI. It is
-  underpowered and its wifi is often weak, since it sits outdoors.
+  underpowered and its wifi is often weak, since it sits outdoors. The
+  WeatherHAT connects to the Pi with a ribbon cable of about 15 cm, so heat
+  from the Pi has a negligible effect on the sensor readings.
+  The rain gauge has the red cable. Plug it into the rain connector on the
+  WeatherHAT when you reassemble the station.
 - **Server**: InfluxDB, Grafana and FastAPI in Docker Compose. It needs no
   sensor hardware and runs on any machine that runs Docker.
 
