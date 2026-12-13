@@ -108,7 +108,7 @@ All ingestion endpoints need `Authorization: Bearer <API_KEY>`.
 | `POST` | `/api/v1/weather/batch` | Ingest a batch of readings |
 | `POST` | `/api/v1/health/system` | Ingest client health |
 | `GET` | `/api/v1/stations` | List reporting stations |
-| `GET` | `/api/v1/stations/status` | Last contact and newest values per station, from memory. Empties on restart |
+| `GET` | `/api/v1/stations/status` | Last contact, newest values, 24 h rain and 1 h wind per station, from memory. Contact empties on restart; the rain and wind window refills from InfluxDB at startup |
 | `GET` | `/api/v1/stats` | Counts for the last 24 hours |
 
 Batch bodies of ten readings or more arrive gzipped. The server decompresses

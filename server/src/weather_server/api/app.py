@@ -17,6 +17,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..config import Config
 from ..models import HealthBatch, WeatherBatch, SystemHealth
+from ..recent import RAIN_WINDOW, RecentWeather
 from ..windy import WindyForwarder
 from .influx_client import InfluxDBClient
 
@@ -134,9 +135,11 @@ def create_app(config: Config) -> FastAPI:
     # process started: a caller can then tell "not heard from yet" from "silent".
     started_at = datetime.now(timezone.utc)
     station_status: dict = {}
+    recent = RecentWeather(covered_from=started_at)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        await seed_recent()
         forwarder = None
         if config.windy_enabled:
             forwarder = asyncio.create_task(WindyForwarder(config, influx_client).run())
@@ -144,6 +147,25 @@ def create_app(config: Config) -> FastAPI:
         yield
         if forwarder:
             forwarder.cancel()
+
+    async def seed_recent():
+        """Refill the rolling rain and wind window from InfluxDB after a restart.
+
+        Without this, every deploy would reset the 24 hour rain total. A failure
+        is not fatal: the window then fills from live batches, and covered_from
+        stays at the start time so callers can tell the total is partial.
+        """
+        try:
+            for station_id in await influx_client.get_stations():
+                records = await asyncio.to_thread(
+                    influx_client.get_recent_weather, station_id, RAIN_WINDOW
+                )
+                for record in records:
+                    recent.add(station_id, as_utc(record["time"]), record.get("rain_total"), record.get("wind_speed"))
+            recent.covered_from = started_at - RAIN_WINDOW
+            logger.info("[Weather API] Seeded recent rain and wind from InfluxDB")
+        except Exception:
+            logger.warning("[Weather API] Could not seed recent rain and wind from InfluxDB", exc_info=True)
 
     app = FastAPI(
         title="Weather Station API",
@@ -250,6 +272,8 @@ def create_app(config: Config) -> FastAPI:
             entry["weather_received_at"] = datetime.now(timezone.utc).isoformat()
             if accepted:
                 entry["weather"] = max(accepted, key=lambda r: r.timestamp).to_dict()
+                for r in accepted:
+                    recent.add(batch.station_id, as_utc(r.timestamp), r.rain_total, r.wind_speed)
 
             return {
                 "status": "success",
@@ -355,10 +379,14 @@ def create_app(config: Config) -> FastAPI:
         Reads nothing from InfluxDB, so a panel can tell a silent station apart
         from a broken database.
         """
+        now = datetime.now(timezone.utc)
         return {
             "started_at": started_at.isoformat(),
-            "now": datetime.now(timezone.utc).isoformat(),
-            "stations": station_status,
+            "now": now.isoformat(),
+            "stations": {
+                station_id: {**entry, "recent": recent.summary(station_id, now)}
+                for station_id, entry in station_status.items()
+            },
         }
 
     @app.get("/api/v1/stats")
